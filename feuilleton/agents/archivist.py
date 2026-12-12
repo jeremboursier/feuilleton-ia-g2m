@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from .. import db, prompts
 from ..config import settings
-from ..llm import CallCtx, anthropic_parse, log_mock
+from ..llm import CallCtx, anthropic_parse, log_mock, ollama_json
 from ..schemas import CanonUpdate, Draft
 from ..scoring.metrics import norm_word, words
 from . import mock
@@ -21,6 +21,8 @@ def extract(ctx: CallCtx, c: dict, draft: Draft) -> CanonUpdate:
         names=", ".join(ch["name"] for ch in c["characters"]),
         threads=prompts.fmt_threads(db.open_threads(ctx.con, c["story_id"])),
     )
+    if settings.archivist_provider == "ollama":
+        return ollama_json(ctx, "archiviste", settings.local_author_model, CanonUpdate, SYSTEM, prompt, temperature=0.1)
     return anthropic_parse(ctx, "archiviste", settings.archivist_model, CanonUpdate, SYSTEM, prompt, 4000)
 
 

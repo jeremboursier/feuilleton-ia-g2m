@@ -23,6 +23,34 @@ streamlit run backoffice/app.py   # backoffice du gestionnaire
 
 Sans clé, ou avec `MOCK=true`, tout tourne en **mode simulé** (texte gabarit, juge à règles, images « IMAGE SIMULÉE ») : utile pour vérifier la mécanique, pas la qualité.
 
+### Mode local, sans aucune clé (Ollama + Draw Things sur Mac)
+
+Tout tourne sur la machine, coût 0 € (la durée et les tokens de chaque appel restent enregistrés dans `ai_calls`).
+
+1. **Ollama** (texte) : `ollama pull gemma4:12b` (auteur, archiviste, contrôleur d'image par vision) et
+   `ollama pull ministral-3:8b` (juge, autre famille que l'auteur). Ollama écoute sur `http://localhost:11434`.
+2. **Draw Things** (images) : réglages, onglet avancé, **API Server** activé en **HTTP**, port **7860**, et un modèle
+   chargé (testé avec Flux Dev). L'API est compatible `/sdapi/v1/txt2img` et `img2img`.
+3. Lancer :
+
+```bash
+PROVIDER=local python -m feuilleton init
+PROVIDER=local python -m feuilleton generate leo
+PROVIDER=local LOCAL_TEXT=mock python -m feuilleton generate leo   # texte simulé, vraies images Draw Things
+```
+
+Réglages (variables d'environnement) : `PROVIDER=local|mock|auto` (auto = selon les clés présentes),
+`LOCAL_AUTHOR_MODEL`, `LOCAL_JUDGE_MODEL`, `LOCAL_CHECKER_MODEL`, `OLLAMA_URL`, `OLLAMA_NUM_CTX`,
+`DRAWTHINGS_URL`, `DT_SEED` (424242), `DT_STEPS` (20), `DT_CFG` (3,5), `DT_WIDTH`×`DT_HEIGHT` (768×576),
+`DT_SAMPLER` (Euler A Trailing), `DT_IMG2IMG` (false), `DT_STRENGTH` (0,9).
+
+Cohérence du héros : la description visuelle du héros est traduite une fois en anglais puis figée sur disque
+(`outputs/images/<histoire>/sd-perso-<id>.txt`), placée en tête de chaque prompt, avec le même style et la même seed.
+Par défaut les scènes sont en txt2img : héros reconnaissable et vrai décor. `DT_IMG2IMG=true` part de la planche
+du héros : visage quasi identique, mais le fond blanc de la planche persiste et le décor reste pauvre.
+Les petits modèles locaux débordent plus souvent sur le niveau de lecture : les 9 mesures par code du relecteur
+les rattrapent et renvoient l'auteur réécrire.
+
 Autres commandes :
 
 ```bash
@@ -76,6 +104,8 @@ choix + avis ──► ORCHESTRATEUR (code Python, pas un agent : ordre, seuils,
 | SQLite | base locale | domaine public |
 | Andika (SIL International) | répliques lues par l'enfant | SIL Open Font License 1.1 (`feuilleton/fonts/OFL-Andika.txt`) |
 | Atkinson Hyperlegible (Braille Institute) | récit lu par le parent | SIL Open Font License 1.1 (`feuilleton/fonts/OFL-AtkinsonHyperlegible.txt`) |
+| Gemma 4 12B (Google), Ministral 3 8B (Mistral AI) via Ollama | mode local : auteur ; juge | licences des modèles (Gemma Terms of Use ; Apache-2.0) |
+| Flux.1 Dev via Draw Things | mode local : illustrations | licence non commerciale FLUX.1 [dev] |
 | Illustrations | générées par IA, aucune photo ni dessin d'enfant réel | conditions du modèle d'image |
 
 ## Coût constaté

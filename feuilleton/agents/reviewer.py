@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from .. import db, prompts
 from ..config import settings
-from ..llm import CallCtx, anthropic_parse, gemini_json, log_mock
+from ..llm import CallCtx, anthropic_parse, gemini_json, log_mock, ollama_json
 from ..schemas import Draft, JudgeVerdict, Review
 from ..scoring import metrics, score
 from . import mock
@@ -22,6 +22,8 @@ def judge(ctx: CallCtx, c: dict, draft: Draft) -> JudgeVerdict:
         threads=prompts.fmt_threads(c["threads_due"]), accroche=draft.accroche, text=draft.full_text(),
         options=" / ".join(o.texte for o in draft.options),
     )
+    if provider == "ollama":  # juge local d'une autre famille que l'auteur (Mistral vs Gemma)
+        return ollama_json(ctx, "relecteur", settings.local_judge_model, JudgeVerdict, JUDGE_SYSTEM, prompt, temperature=0.1)
     if provider == "gemini":
         return gemini_json(ctx, "relecteur", settings.judge_model, JudgeVerdict, JUDGE_SYSTEM, prompt)
     # Repli sans clé Gemini : Claude Haiku (même famille que l'auteur, signalé dans la doc)

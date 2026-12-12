@@ -197,3 +197,103 @@ def gemini_image(ctx: CallCtx, agent: str, model: str, prompt: str, ref_paths: l
 def log_mock(ctx: CallCtx, agent: str, images: int = 0) -> None:
     db.log_ai_call(ctx.con, story_id=ctx.story_id, chapter_id=ctx.chapter_id, iteration_n=ctx.iteration_n,
                    agent=agent, provider="mock", model="mock", images_out=images, cost_usd=0.0, duration_ms=0)
+
+
+# ------------------------------------------------------------------ Local : Ollama (texte, vision)
+def _http_json(url: str, payload: dict, timeout: float) -> dict:
+    import json
+    import urllib.error
+    import urllib.request
+
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        body = e.read().decode(errors="replace")[:400]
+        raise RuntimeError(f"HTTP {e.code} {url} : {body}") from e
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"{url} injoignable ({e.reason}). Le serveur local est-il lancé ?") from e
+
+
+def ollama_chat(ctx: CallCtx, agent: str, model: str, system: str, prompt: str, schema: type[BaseModel] | None = None,
+                images: list[str] | None = None, temperature: float = 0.7, timeout: float = 600) -> str:
+    """Appel /api/chat d'Ollama, journalisé (coût 0, durée et tokens réels). Renvoie le texte de la réponse."""
+    from .schemas import strict_json_schema
+
+    user: dict[str, Any] = {"role": "user", "content": prompt}
+    if images:
+        user["images"] = [base64.standard_b64encode(Path(p).read_bytes()).decode() for p in images]
+    payload: dict[str, Any] = {
+        "model": model, "stream": False, "think": False, "keep_alive": "30m",
+        "messages": [{"role": "system", "content": system}, user],
+        "options": {"temperature": temperature, "num_ctx": settings.ollama_num_ctx},
+    }
+    if schema is not None:
+        payload["format"] = strict_json_schema(schema)
+    t0 = time.time()
+    try:
+        try:
+            data = _http_json(f"{settings.ollama_url}/api/chat", payload, timeout)
+        except RuntimeError as e:
+            if "think" not in str(e).lower():
+                raise
+            payload.pop("think")  # modèle sans mode « réflexion »
+            data = _http_json(f"{settings.ollama_url}/api/chat", payload, timeout)
+    except Exception as e:
+        _log(ctx, agent, "ollama", model, t0, ok=False, error=f"{type(e).__name__}: {e}"[:500], cost_usd=0.0)
+        raise LLMError(f"{agent}: {e}") from e
+    usage = {"input_tokens": data.get("prompt_eval_count", 0) or 0, "output_tokens": data.get("eval_count", 0) or 0}
+    text = (data.get("message") or {}).get("content", "") or ""
+    if data.get("done_reason") == "length":
+        _log(ctx, agent, "ollama", model, t0, ok=False, error="réponse tronquée (num_ctx)", cost_usd=0.0, **usage)
+        raise LLMError(f"{agent}: réponse tronquée")
+    _log(ctx, agent, "ollama", model, t0, cost_usd=0.0, **usage)
+    return text
+
+
+def ollama_json(ctx: CallCtx, agent: str, model: str, schema: type[BaseModel], system: str, prompt: str,
+                images: list[str] | None = None, temperature: float = 0.3, retries: int = 1) -> BaseModel:
+    """Sortie structurée (champ format = schéma JSON) validée par Pydantic, une relance si invalide."""
+    last: Exception | None = None
+    for _ in range(retries + 1):
+        text = ollama_chat(ctx, agent, model, system, prompt, schema=schema, images=images, temperature=temperature)
+        try:
+            return schema.model_validate_json(text)
+        except Exception as e:  # JSON valide mais contrat non respecté (rare avec format=schéma)
+            last = e
+    raise LLMError(f"{agent}: JSON invalide ({last})")
+
+
+# ------------------------------------------------------------------ Local : Draw Things (API compatible A1111)
+def drawthings_image(ctx: CallCtx, agent: str, prompt: str, negative: str = "", init_image: str | None = None,
+                     strength: float | None = None, seed: int | None = None, timeout: float = 600) -> bytes:
+    """txt2img, ou img2img depuis init_image (planche du héros) pour garder le personnage. Seed fixe."""
+    payload: dict[str, Any] = {
+        "prompt": prompt, "negative_prompt": negative, "seed": settings.dt_seed if seed is None else seed,
+        "steps": settings.dt_steps, "guidance_scale": settings.dt_cfg,
+        "width": settings.dt_width, "height": settings.dt_height,
+    }
+    if settings.dt_sampler:
+        payload["sampler"] = settings.dt_sampler
+    route = "txt2img"
+    if init_image:
+        route = "img2img"
+        s = settings.dt_strength if strength is None else strength
+        payload.update({"init_images": [base64.standard_b64encode(Path(init_image).read_bytes()).decode()],
+                        "strength": s})  # Draw Things refuse les clés A1111 inconnues (422)
+    t0 = time.time()
+    try:
+        data = _http_json(f"{settings.drawthings_url}/sdapi/v1/{route}", payload, timeout)
+        imgs = data.get("images") or []
+        if not imgs:
+            raise RuntimeError("aucune image renvoyée")
+    except Exception as e:
+        _log(ctx, agent, "drawthings", f"drawthings-{route}", t0, ok=False, error=f"{type(e).__name__}: {e}"[:500],
+             cost_usd=0.0)
+        raise LLMError(f"{agent}: {e}") from e
+    _log(ctx, agent, "drawthings", f"drawthings-{route}", t0, images_out=1, cost_usd=0.0)
+    img = imgs[0]
+    if isinstance(img, str) and img.startswith("data:"):
+        img = img.split(",", 1)[1]
+    return base64.b64decode(img)

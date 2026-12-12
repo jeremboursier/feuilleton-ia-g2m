@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 from .. import prompts
 from ..config import settings
-from ..llm import CallCtx, LLMError, anthropic_create, log_mock
+from ..llm import CallCtx, LLMError, anthropic_create, log_mock, ollama_json
 from ..schemas import Draft, Review
 from ..tools import AUTHOR_TOOLS, run_tool
 from . import mock
@@ -39,6 +39,8 @@ def write(ctx: CallCtx, c: dict, previous: Draft | None = None, review: Review |
         return mock.author(c, previous, review)
 
     system = prompts.render("auteur_system")
+    if settings.author_provider == "ollama":
+        return _write_local(ctx, c, system, previous, review)
     user_content = [{"type": "text", "text": _context_prompt(c)}]
     if previous is not None and review is not None:
         user_content.append({"type": "text", "text": _rewrite_prompt(previous, review)})
@@ -74,3 +76,18 @@ def write(ctx: CallCtx, c: dict, previous: Draft | None = None, review: Review |
             results.append({"type": "text", "text": "Limite d'outils atteinte : appelle submit_chapter maintenant."})
         messages.append({"role": "user", "content": results})
     raise LLMError("auteur : aucun chapitre soumis dans la limite de tours")
+
+
+LOCAL_OUTPUT = """SORTIE
+Tu n'as pas d'outils : tout le canon utile est dans le message. Réponds UNIQUEMENT avec l'objet JSON du chapitre
+complet, au format imposé. Phrases très courtes. Les répliques "enfant" : quelques mots simples, jamais plus que la
+limite indiquée. Exactement 2 options et 2 scènes à illustrer."""
+
+
+def _write_local(ctx: CallCtx, c: dict, system: str, previous: Draft | None, review: Review | None) -> Draft:
+    """Modèle local (Ollama) : pas de boucle d'outils, une seule réponse JSON contrainte par le schéma Draft."""
+    system = system.split("OUTILS")[0].rstrip() + "\n\n" + LOCAL_OUTPUT
+    prompt = _context_prompt(c)
+    if previous is not None and review is not None:
+        prompt += "\n\n" + _rewrite_prompt(previous, review)
+    return ollama_json(ctx, "auteur", settings.local_author_model, Draft, system, prompt, temperature=0.8)
