@@ -3,6 +3,8 @@
 Défi G2M Solutions, hackathon Hypersphere « AI Agents for Good », Toulouse, 12/12/2026. Démo à 16 h.
 Version du 12/12, 13 h 45. Rédigée à partir du brief, de la réunion d'équipe et des notes `architecture-et-decisions`, `idees-v2`, `idees-v3`.
 
+> **Branche `claude/version-locale-sqlite` : le code est écrit et testé.** Base **SQLite locale** (`data/feuilleton.db`), images sur disque (`outputs/`), **pas de Supabase**. Ce qui est implémenté et comment le lancer : section 17 en bas de ce document et le README.
+>
 > **Lire d'abord la section 0.** Tout le reste est un plan. Ce qui ne tient pas avant 15 h est marqué *[après le hackathon]* et sert de feuille de route dans le README (critère 7, réutilisabilité).
 
 ---
@@ -37,7 +39,7 @@ Version du 12/12, 13 h 45. Rédigée à partir du brief, de la réunion d'équip
 ## 1. Architecture
 
 ```
-                 ┌──────────────────────── Supabase (Postgres + Storage) ───────────────────────┐
+                 ┌──────────────── SQLite local (data/feuilleton.db) + images sur disque ────────┐
                  │ stories · reader_profile · characters · relationships · world_elements      │
                  │ chapters · iterations · illustrations · facts · open_threads · vocab_seen   │
                  │ ai_calls (coût) · vues story_status / chapter_costs                         │
@@ -241,7 +243,7 @@ Les plafonds durs sont la vraie protection : une moyenne pondérée seule laisse
 
 ### 4.3 Illustrateur (`prompts/illustrateur.md`)
 
-1. **Planche de référence** (une fois par personnage principal, à la création) : personnage en pied, face et trois-quarts, fond blanc uni, style de la saison. Stockée dans Supabase Storage, URL dans `characters.ref_image_url`, traits listés dans `characters.visual_traits`.
+1. **Planche de référence** (une fois par personnage principal, à la création) : personnage en pied, face et trois-quarts, fond blanc uni, style de la saison. Stockée sur disque (`outputs/images/`), chemin dans `characters.ref_image_path`, traits listés dans `characters.visual_traits`.
 2. **Illustration de scène** : l'outil `get_visual_refs(character_ids)` renvoie les planches **des seuls personnages présents**, passées toutes en référence.
 
 ```text
@@ -314,36 +316,28 @@ Bornes de la boucle d'outils de l'auteur : **4 tours maximum**. Au-delà, l'orch
 
 ---
 
-## 6. Schéma Supabase
+## 6. Schéma de la base (SQLite local)
 
-Fichier complet et testé : [`supabase/schema.sql`](../supabase/schema.sql) (Postgres 16 : exécuté deux fois de suite sans erreur, verrou, unicité et vues vérifiés). Données de démo : [`supabase/seed.sql`](../supabase/seed.sql) (Léo, chapitre 4, faits et fils ouverts du résumé du brief).
-
-Tables :
+Fichier : [`feuilleton/schema.sql`](../feuilleton/schema.sql), créé automatiquement au premier lancement (`python -m feuilleton init`). Données fictives du brief : [`feuilleton/seed.py`](../feuilleton/seed.py) (4 héros, 4 situations de départ, Léo ch. 4 en deux branches `leo` et `leo-option2`, 6 histoires de statuts variés pour le backoffice). Aucun serveur, aucune clé de base : un seul fichier, à supprimer pour repartir de zéro.
 
 | Table | Rôle | Points clés |
 |---|---|---|
 | `story_templates` | une trame par univers (12 temps forts) | nouvel univers = une ligne, pas de code |
-| `stories` | une histoire par enfant | `status` (7 statuts du brief + `generation`), `waiting_on` calculé, `min_score`, `max_iterations`, `max_cost_eur`, `locked_at` |
-| `reader_profile` | réglages du niveau | ce que le code mesure ; « trop dur » / « trop facile » le modifie |
-| `characters` | fiches | `voice`, `visual_traits` (checklist), `ref_image_url`, `created_by` |
-| `relationships` | qui est ami avec qui | force −2 à +2, raison, chapitre |
-| `world_elements` | lieux, objets, créatures | statut actif / perdu / détruit |
-| `chapters` | un chapitre | `unique(story_id, number)`, segments, options, choix, avis, score final, coût, meilleure itération |
-| `chapter_characters` | qui apparaît où | |
-| `iterations` | chaque version notée | brouillon, score, mesures, réponses du juge, `issues`, `sabotage` |
-| `illustrations` | chaque image et ses tentatives | personnages présents, résultat du contrôle |
-| `facts` | le canon | id numérique court (« fait n° 12 »), `unique(story_id, norm)` anti-doublon |
+| `stories` | une histoire par enfant | `status` (7 statuts du brief + `generation`), seuil / itérations / plafond par histoire (sinon `.env`), `locked_at` |
+| `reader_profile` | réglages du niveau | ce que le code mesure ; « trop dur » / « trop facile » le modifie une seule fois par chapitre |
+| `characters` | fiches | `voice`, `visual_traits` (le 1er trait est le trait signature), `ref_image_path`, `created_by` |
+| `relationships`, `world_elements` | relations (−2 à +2), lieux et objets | écrits par l'archiviste |
+| `chapters` | un chapitre | `UNIQUE(story_id, number)`, segments, options, choix, avis, `profile_snapshot`, score final, meilleure itération, chemins HTML/PDF |
+| `iterations` | chaque version notée | brouillon, score, mesures, verdict du juge, `issues`, erreur technique, `sabotage` |
+| `illustrations` | planches et scènes, chaque tentative | personnages présents, résultat du contrôle, image retenue |
+| `facts` | le canon | id court (« fait n° 12 »), `UNIQUE(story_id, norm)` anti-doublon |
 | `open_threads` | promesses à tenir | `due_chapter`, statut |
-| `vocab_seen` | mots déjà lus par l'enfant | |
-| `ai_calls` | **chaque appel IA** | source unique du coût, avec erreurs |
+| `vocab_seen` | mots déjà lus par l'enfant | amorcé avec ~200 mots fréquents de CP |
+| `ai_calls` | **chaque appel IA** | source unique du coût, échecs compris |
 
-Fonction `claim_story_for_generation(story_id)` : prend le verrou de façon atomique (une seule génération à la fois par histoire, verrou mort après 10 min). Vues `story_status` et `chapter_costs` : le backoffice n'a qu'à les afficher.
+Vues `story_status` (statut + qui est attendu + coût cumulé) et `chapter_costs` (itérations, appels, images, coût, durée). Verrou atomique : `UPDATE stories SET status='generation' … WHERE status='a_generer'` puis test du nombre de lignes modifiées ; verrou mort après 10 min ; relâché dans un `finally`. Mode WAL : le backoffice lit pendant que le pipeline écrit.
 
-Mise en place : Supabase > SQL Editor > coller `schema.sql`, exécuter, puis `seed.sql`. Créer un bucket Storage `illustrations` (public en démo : données fictives uniquement).
-
-**Sécurité** : RLS activée sur toutes les tables, sans policy. Seul le backend lit et écrit, avec la clé `service_role`, qui ne va **jamais** dans un navigateur, un notebook partagé ni le repo.
-
----
+Le schéma Postgres/Supabase d'origine reste valable si l'équipe veut migrer plus tard : il est dans l'historique de la PR 1.
 
 ## 7. La boucle de relecture
 
@@ -441,16 +435,13 @@ feuilleton-ia-g2m/
 ├── .env.example              # noms des variables, AUCUNE valeur
 ├── requirements.txt
 ├── docs/TECHNIQUE.md         # ce document
-├── supabase/
-│   ├── schema.sql
-│   └── seed.sql
 ├── prompts/
 │   ├── auteur.md  juge.md  illustrateur.md  controleur_image.md  archiviste.md  planche.md
 ├── feuilleton/
 │   ├── config.py             # lit .env, réglages, prix par modèle
 │   ├── schemas.py            # modèles Pydantic : Draft, Review, Issue, ImageCheck, CanonUpdate
 │   ├── llm.py                # wrappers Anthropic / Gemini + log_ai_call + calcul du coût
-│   ├── db.py                 # accès Supabase (supabase-py), verrou, sauvegardes
+│   ├── db.py                 # accès SQLite, verrou, journal du coût
 │   ├── tools.py              # outils exposés aux agents
 │   ├── agents/  author.py  reviewer.py  illustrator.py  image_checker.py  archivist.py
 │   ├── scoring/ metrics.py  score.py
@@ -466,7 +457,7 @@ feuilleton-ia-g2m/
 └── runs/                     # sorties de démo enregistrées (JSON + PDF + PNG), pour le mode replay
 ```
 
-`requirements.txt` minimal : `anthropic`, `google-genai`, `supabase`, `pydantic`, `python-dotenv`, `jinja2`, `weasyprint`, `streamlit`, `pillow`, `tenacity`.
+`requirements.txt` : `anthropic`, `google-genai`, `pydantic`, `python-dotenv`, `jinja2`, `pillow`, `streamlit`, `weasyprint` (optionnel), `pytest`.
 
 ---
 
@@ -477,9 +468,9 @@ feuilleton-ia-g2m/
 ```
 ANTHROPIC_API_KEY=
 GEMINI_API_KEY=
-SUPABASE_URL=
-SUPABASE_SERVICE_ROLE_KEY=        # backend uniquement, jamais côté navigateur
-SUPABASE_BUCKET=illustrations
+DB_PATH=data/feuilleton.db        # base SQLite locale (créée toute seule)
+OUTPUTS_DIR=outputs               # images et lettres
+MOCK=false                        # true = aucun appel d'API (mode simulé)
 AUTHOR_MODEL=claude-sonnet-5-5
 CHECKER_MODEL=claude-haiku-5-5
 JUDGE_MODEL=                      # ID Gemini Flash du jour
@@ -515,7 +506,7 @@ Classés par probabilité × dégâts pour la démo de 16 h.
 | 3 | **Boucle infinie** | Le score oscille, l'auteur ne soumet jamais, la relance d'image tourne | Tout est borné par le code : `MAX_ITERATIONS`, `MAX_TOOL_TURNS`, `MAX_IMAGE_RETRIES`, plafond de coût, et un timeout global (5 min) par chapitre. Aucun `while True`. |
 | 4 | **Coûts qui explosent dans la boucle** | 3 itérations × 3 images refaites = 1,20 $ d'images par chapitre ; réflexion très longue | Images seulement après validation du texte ; retour ciblé ; `effort: medium` pour l'auteur, `low` pour Haiku ; plafond `MAX_COST_EUR` vérifié **avant** chaque appel ; partie fixe du prompt en tête pour le cache (vérifier `usage.cache_read_input_tokens` > 0). |
 | 5 | **Coût faux ou incomplet** | Coût affiché sans les images, sans les relances, ou sans les tokens de réflexion | Un seul wrapper `llm.py` par fournisseur, qui journalise **chaque** appel dans `ai_calls`, y compris les échecs ; coût calculé depuis `response.usage` (les tokens de réflexion sont dans `output_tokens`) ; prix par modèle dans `config.py`, pas en dur ailleurs. |
-| 6 | **Rate limits (429) et quotas image** | Les modèles image en préversion ont des quotas par minute bas ; plusieurs équipes sur le même Wi-Fi | Le SDK Anthropic relance déjà 2 fois : ne pas empiler une boucle de retry maison par-dessus ; pour l'image, `tenacity` avec attente exponentielle + aléa, images **en séquence** ; pré-générer les images de démo avant 15 h ; un fournisseur image de secours configuré. |
+| 6 | **Rate limits (429) et quotas image** | Les modèles image en préversion ont des quotas par minute bas ; plusieurs équipes sur le même Wi-Fi | Le SDK Anthropic relance déjà 2 fois : ne pas empiler une boucle de retry maison par-dessus ; pour l'image, 3 tentatives avec attente exponentielle (dans `llm.gemini_image`), images **en séquence** ; pré-générer les images de démo avant 15 h ; un fournisseur image de secours configuré. |
 | 7 | **Le héros change de tête** | Lunettes perdues, cheveux lisses, style qui dérive vers la 3D | Planche figée + références par scène + traits signature + contrôleur vision + 1 relance ; suffixe de style identique ; pas de texte dans l'image ; images de démo choisies et vérifiées à l'œil. |
 | 8 | **Le juge est complaisant** | Tout est noté 0,9, la boucle ne fait jamais rien | Questions oui/non, consigne « en cas de doute, NON », autre famille de modèle, plafonds durs, test de sabotage obligatoire avant la démo. Si le juge laisse passer un sabotage, durcir la question, pas le seuil. |
 | 9 | **Le score ne monte pas (oscillation)** | Itération 2 corrige les répliques mais casse la cohérence | On garde la **meilleure** itération, pas la dernière ; on renvoie seulement les critères ratés + la liste des critères réussis à conserver ; au max, passage au gestionnaire avec le meilleur score (prévu par le brief). |
@@ -523,7 +514,7 @@ Classés par probabilité × dégâts pour la démo de 16 h.
 | 11 | **Canon pollué** | Un fait inventé par un brouillon rejeté devient « vrai » | L'archiviste n'écrit qu'après validation ; il n'extrait que ce qui est écrit ; faits obsolètes marqués, pas supprimés ; le gestionnaire peut désactiver un fait. |
 | 12 | **Doublons et concurrence en base** | Double clic = deux chapitres 4 ; archiviste rejoué = faits en double | `unique(story_id, number)` sur `chapters`, `unique(chapter_id, n)` sur `iterations`, `unique(story_id, norm)` sur `facts` + `on conflict do nothing` ; verrou atomique `claim_story_for_generation` ; `iterations` en insertion seule. Testé sur Postgres 16. |
 | 13 | **Verrou jamais relâché** après un plantage | L'histoire reste en `generation` pour toujours | `try/finally` qui remet `a_generer` (ou `a_relire` si un meilleur brouillon existe) ; le verrou expire après 10 min dans la fonction SQL. |
-| 14 | **Supabase mal sécurisé** | Clé `service_role` dans un front ou le repo ; tables lisibles avec la clé publique | RLS activée sans policy (dans `schema.sql`) ; `service_role` seulement côté Python ; jamais de clé dans Streamlit Cloud public. |
+| 14 | **Base locale commitée par erreur** | `data/feuilleton.db` poussé avec des tests | `data/*.db*` dans `.gitignore` ; la base se recrée en une commande (`init --reset`). |
 | 15 | **Clé d'API dans le repo** | Clé dans un notebook, un log, une capture, un `print(os.environ)` | `.gitignore` + `scripts/check_secrets.sh` avant push + vérification de l'historique ; révocation immédiate en cas de fuite. Ne jamais afficher la config au démarrage. |
 | 16 | **Mesures de niveau fausses** | « l'arbre » compté comme 1 mot, « Miaou ! » compté 0, « chat » et « chats » comptés comme deux mots nouveaux | Tokenisation qui coupe sur l'apostrophe et garde les mots composés à tiret ; normalisation simple (minuscules, accents conservés, pluriel en -s/-x retiré) ; tests unitaires sur 5 répliques connues. Limite honnête : pas de vraie lemmatisation ni de contrôle du décodage des sons pour un CP. |
 | 17 | **Idée libre ignorée ou qui casse le canon** | « On demande au robot » : l'auteur l'oublie ou invente un robot contradictoire | Règle 2 du prompt + question Q2 du juge (plafond 0,50) ; l'archiviste crée la fiche du robot après validation. |
@@ -548,15 +539,13 @@ Classés par probabilité × dégâts pour la démo de 16 h.
 | Gemini Flash, Nano Banana Pro (Google) | juge, images | API Gemini, conditions Google ; les images portent un filigrane invisible SynthID |
 | `anthropic` (SDK Python) | appels Claude | MIT |
 | `google-genai` | appels Gemini | Apache-2.0 |
-| `supabase` (supabase-py) | base | MIT |
 | `pydantic` | validation | MIT |
 | `python-dotenv` | config | BSD-3-Clause |
 | `jinja2` | gabarit de lettre | BSD-3-Clause |
 | `weasyprint` | HTML → PDF | BSD-3-Clause |
 | `streamlit` | backoffice | Apache-2.0 |
 | `pillow` | images | MIT-CMU (HPND) |
-| `tenacity` | relances | Apache-2.0 |
-| PostgreSQL / Supabase | base hébergée | PostgreSQL License / conditions Supabase |
+| SQLite | base locale (module `sqlite3` de Python) | domaine public |
 | Andika (SIL) | répliques de l'enfant, conçue pour les lecteurs débutants | SIL Open Font License 1.1 |
 | Atkinson Hyperlegible (Braille Institute) ou Lexend | récit | SIL Open Font License 1.1 |
 | Illustrations | générées par IA, aucune photo, aucun dessin d'enfant réel | voir conditions du modèle |
@@ -598,7 +587,7 @@ Quatre rôles. Les prénoms sont une proposition : à réattribuer en 2 minutes 
 
 | Créneau | P1 Orchestration (Jérémy) | P2 Base et mémoire (Noam) | P3 Images et PDF (Ayoub) | P4 Relecteur, démo, README (daylami555) |
 |---|---|---|---|---|
-| **13:45 – 14:00** | Squelette du repo (§10), `config.py`, `llm.py` avec journal du coût ; **appel de test Claude + Gemini** | Projet Supabase, `schema.sql` + `seed.sql`, bucket, clés dans les `.env` locaux | Planche de Léo, Tom, Moustache (prompt §4.3) : lancer tout de suite, c'est long | `metrics.py` + 5 tests sur répliques CP |
+| **13:45 – 14:00** | Squelette du repo (§10), `config.py`, `llm.py` avec journal du coût ; **appel de test Claude + Gemini** | Base SQLite déjà prête : `python -m feuilleton init`, clés dans les `.env` locaux | Planche de Léo, Tom, Moustache (prompt §4.3) : lancer tout de suite, c'est long | `metrics.py` + 5 tests sur répliques CP |
 | **14:00 – 14:45** | Auteur : prompt, `submit_chapter`, validation Pydantic, contexte | `db.py` : verrou, `save_iteration`, `ai_calls`, outils de lecture | Illustrateur avec références par scène ; 2 images de Léo | Juge (prompt §4.2) + `score.py` avec plafonds |
 | **14:45 – 15:00** | **Intégration** : boucle complète sur Léo option 1 | Archiviste + écriture des faits | Contrôleur d'image (si P3 a fini) sinon gabarit HTML de la lettre | `sabotage.py` sur le premier chapitre obtenu |
 | **15:00 – 15:10** | Run option 1 + option 2, export `runs/` | Vérifier `chapter_costs` et `facts` remplis | PDF des deux lettres, impression | README : lancement, licences (§13), coût mesuré, reste à faire |
@@ -609,10 +598,31 @@ Quatre rôles. Les prénoms sont une proposition : à réattribuer en 2 minutes 
 Règles de coupe, sans discussion :
 - À **14:45**, si la boucle auteur + relecteur ne tourne pas de bout en bout : P2 et P4 viennent aider P1, on abandonne l'archiviste et le contrôleur d'image.
 - À **15:00**, si le PDF n'est pas prêt : impression du HTML depuis Chrome.
-- Le backoffice Streamlit ne se fait que si tout le reste est fini à 15:00. Sinon on montre les vues SQL dans Supabase : c'est déjà un backoffice lisible.
+- Le backoffice Streamlit ne se fait que si tout le reste est fini à 15:00. Sinon on montre `python -m feuilleton status` : c'est déjà un backoffice lisible.
 
 ---
 
 ## 16. Après le hackathon (pour le README, critère 7)
 
 Coupon papier lu par photo (piste D) ; compagnon dessiné par l'enfant devenu personnage canon ; vocabulaire qui grandit avec l'enfant (`vocab_seen`, déjà dans le schéma) ; relations qui évoluent selon les choix (`relationships`, déjà dans le schéma) ; énigme générée par Python reliée à l'intrigue ; réutilisation de chapitres validés (piste F) ; relances automatiques (piste A) ; validation du score avec de vrais enfants et des enseignants ; lettre de fin de saison qui recommande un vrai livre du même univers.
+
+---
+
+## 17. Ce qui est implémenté sur cette branche
+
+Tout le pipeline des sections 1 à 9, en Python, avec une base SQLite locale.
+
+| Brique | Fichier | État |
+|---|---|---|
+| Orchestrateur, boucle, plafonds, meilleure itération, verrou | `feuilleton/pipeline.py` | fait, testé |
+| Auteur (Claude Sonnet 5.5, outils de lecture + `submit_chapter` strict, 4 tours max) | `feuilleton/agents/author.py` | fait, testé hors ligne contre un faux serveur d'API |
+| Relecteur : 9 mesures par code + juge Gemini (repli Claude Haiku sans clé Gemini) + plafonds durs | `feuilleton/agents/reviewer.py`, `feuilleton/scoring/` | fait, testé |
+| Illustrateur (planches figées + références par scène) et contrôleur vision (1 relance ciblée) | `feuilleton/agents/illustrator.py` | fait ; appel Gemini image **non testé en réel ici (pas de clé)** |
+| Archiviste (faits, fils, personnages, relations, mots lus), écritures idempotentes | `feuilleton/agents/archivist.py` | fait, testé |
+| Journal de chaque appel et coût (tokens de réflexion et cache compris) | `feuilleton/llm.py` | fait, testé |
+| Test de sabotage (5 sabotages) | `pipeline.sabotage`, `python -m feuilleton sabotage leo` | fait : 5 sur 5 détectés en mode simulé |
+| Lettre HTML + PDF A4 (Andika pour l'enfant, Atkinson Hyperlegible pour le récit, coupon, énigme) | `feuilleton/pdf.py`, `feuilleton/templates/` | fait ; PDF via WeasyPrint, sinon HTML à imprimer depuis Chrome |
+| Backoffice : histoires et ce qu'elles attendent, génération, boucle, sabotage, images et checklist, valider / renvoyer / envoyer / coupon, coûts par agent | `backoffice/app.py` | fait, testé (Streamlit AppTest) |
+| Mode simulé sans clé (`MOCK=true`) | `feuilleton/agents/mock.py` | gabarit de texte et cartons « IMAGE SIMULÉE » : sert à tester la mécanique, **pas** à juger la qualité |
+
+Ce qui reste à vérifier avec les vraies clés (14 h) : les ID exacts du modèle Gemini du juge et du modèle d'image (`JUDGE_MODEL`, `IMAGE_MODEL`), le prix réel des images (`IMAGE_PRICE_USD`), et la qualité des textes de Sonnet sur Léo ch. 4. Le mode simulé ne prouve rien sur la qualité littéraire.

@@ -26,3 +26,7 @@ env/
 # Sorties générées
 outputs/
 *.log
+
+# Base locale
+data/*.db
+data/*.db-*

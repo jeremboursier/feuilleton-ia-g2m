@@ -1,0 +1,9 @@
+anthropic>=2.20
+google-genai>=3.9
+pydantic>=2.7
+python-dotenv>=1.0
+jinja2>=3.1
+pillow>=10.0
+streamlit>=1.50
+weasyprint>=62   # optionnel : sans lui, la lettre HTML s'imprime depuis le navigateur
+pytest>=8        # tests
