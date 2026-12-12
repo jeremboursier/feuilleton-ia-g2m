@@ -90,4 +90,15 @@ def _write_local(ctx: CallCtx, c: dict, system: str, previous: Draft | None, rev
     prompt = _context_prompt(c)
     if previous is not None and review is not None:
         prompt += "\n\n" + _rewrite_prompt(previous, review)
-    return ollama_json(ctx, "auteur", settings.local_author_model, Draft, system, prompt, temperature=0.8)
+    return clean_local(ollama_json(ctx, "auteur", settings.local_author_model, Draft, system, prompt, temperature=0.8))
+
+
+def clean_local(d: Draft) -> Draft:
+    """Défauts typiques des petits modèles : « narration » comme nom de personnage, guillemets en double."""
+    for seg in d.segments:
+        if seg.personnage.strip().lower() in ("narration", "narrateur", "narratrice", "récit"):
+            seg.personnage = ""
+        t = seg.texte.strip()
+        if seg.personnage and t.startswith("«") and t.endswith("»") and t.count("«") == 1:
+            seg.texte = t[1:-1].strip()
+    return d
