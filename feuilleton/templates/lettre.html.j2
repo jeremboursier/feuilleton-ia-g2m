@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>{{ hero }} · chapitre {{ number }}</title>
+<style>
+  @font-face { font-family: "Andika"; src: url("{{ fonts }}/Andika-Regular.ttf"); }
+  @font-face { font-family: "Andika"; font-weight: bold; src: url("{{ fonts }}/Andika-Bold.ttf"); }
+  @font-face { font-family: "Atkinson"; src: url("{{ fonts }}/AtkinsonHyperlegible-Regular.ttf"); }
+  @font-face { font-family: "Atkinson"; font-weight: bold; src: url("{{ fonts }}/AtkinsonHyperlegible-Bold.ttf"); }
+  @page { size: A4; margin: 15mm 16mm; @bottom-center { content: "{{ hero }} · lettre {{ number }} · page " counter(page); font: 9pt "Atkinson", sans-serif; color: #777; } }
+  html { font-family: "Atkinson", Verdana, sans-serif; font-size: 13.5pt; line-height: 1.55; color: #1d1d1d; }
+  body { margin: 0; }
+  .page1 { page-break-after: always; text-align: center; }
+  .cover-top { font-size: 12pt; letter-spacing: .12em; text-transform: uppercase; color: #8a5a00; margin-top: 4mm; }
+  .accroche { font-family: "Andika", sans-serif; font-weight: bold; font-size: 30pt; line-height: 1.2; margin: 10mm 6mm 8mm; }
+  .cover img { width: 100%; max-height: 150mm; object-fit: cover; border-radius: 4mm; border: 1.2mm solid #1d1d1d; }
+  .pour { margin-top: 8mm; font-size: 14pt; }
+  .legend { font-size: 10.5pt; color: #444; margin: 0 0 6mm; text-align: left; }
+  .legend .enfant { font-size: 13pt; }
+  p.recit { margin: 0 0 3.2mm; text-align: left; }
+  p.recit .qui { font-weight: bold; }
+  p.enfant { font-family: "Andika", sans-serif; font-size: {{ police_pt }}pt; line-height: 1.45; margin: 2mm 0 4mm 8mm;
+             padding: 2mm 4mm; border-left: 2mm solid #e8a200; background: #fff6dd; border-radius: 0 2mm 2mm 0; }
+  p.enfant::before { content: "★ "; color: #c47f00; }
+  .scene { margin: 5mm 0; text-align: center; page-break-inside: avoid; }
+  .scene img { width: 100%; max-height: 105mm; object-fit: cover; border-radius: 3mm; border: .8mm solid #1d1d1d; }
+  .fin { page-break-before: always; }
+  .boite { border: .8mm solid #1d1d1d; border-radius: 3mm; padding: 5mm 6mm; margin-bottom: 7mm; page-break-inside: avoid; }
+  .boite h2 { margin: 0 0 3mm; font-size: 16pt; }
+  .choix { font-family: "Andika", sans-serif; font-size: 16pt; margin: 3mm 0; }
+  .case { display: inline-block; width: 7mm; height: 7mm; border: .7mm solid #1d1d1d; border-radius: 1mm; vertical-align: middle; margin-right: 3mm; }
+  .ligne { border-bottom: .4mm dashed #777; height: 9mm; }
+  .avis span { margin-right: 9mm; font-size: 14pt; }
+  .petit { font-size: 9.5pt; color: #666; }
+</style>
+</head>
+<body>
+<section class="page1">
+  <div class="cover-top">Une lettre pour {{ hero }} · chapitre {{ number }}</div>
+  <div class="accroche">{{ accroche }}</div>
+  {% if images and images[0].uri %}<div class="cover"><img src="{{ images[0].uri }}" alt=""></div>{% endif %}
+  <div class="pour">Le parent lit le récit. <b>{{ hero }}</b> lit les phrases avec l'étoile ★.</div>
+</section>
+
+<section>
+  <p class="legend">Récit : lu par le parent · <span class="enfant" style="font-family:Andika">★ Répliques de {{ hero }} : lues par l'enfant</span></p>
+  {% for s in segments %}
+    {% if s.voix == 'enfant' %}
+      <p class="enfant">{{ s.texte }}</p>
+    {% elif s.personnage %}
+      <p class="recit"><span class="qui">{{ s.personnage }} :</span> « {{ s.texte }} »</p>
+    {% else %}
+      <p class="recit">{{ s.texte }}</p>
+    {% endif %}
+    {% if loop.index == mid and images|length > 1 and images[1].uri %}
+      <div class="scene"><img src="{{ images[1].uri }}" alt=""></div>
+    {% endif %}
+  {% endfor %}
+</section>
+
+<section class="fin">
+  <div class="boite">
+    <h2>Le message à décoder</h2>
+    <div class="choix">{{ enigme }}</div>
+    <div class="ligne"></div>
+    <div class="petit">Écris ta réponse sur le coupon. Bonne ou pas, l'histoire continue !</div>
+  </div>
+  <div class="boite">
+    <h2>Mon coupon : c'est moi qui décide !</h2>
+    {% for o in options %}
+      <div class="choix"><span class="case"></span>{{ o.texte }}</div>
+    {% endfor %}
+    <div class="choix"><span class="case"></span>Mon idée :</div>
+    <div class="ligne"></div>
+    <div class="ligne"></div>
+    <p style="margin-top:5mm">Cette lettre était :</p>
+    <div class="avis"><span><span class="case"></span>trop facile</span><span><span class="case"></span>parfaite</span><span><span class="case"></span>trop dure</span></div>
+    <p>Ma réponse au message secret : ______________________</p>
+  </div>
+  <p class="petit">Histoire et illustrations générées par IA puis relues avant envoi. Score de relecture {{ "%.2f"|format(score or 0) }}.</p>
+</section>
+</body>
+</html>
