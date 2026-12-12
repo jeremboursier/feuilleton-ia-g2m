@@ -19,7 +19,7 @@ python -m feuilleton --profil leo --choix A
 
 ## Architecture
 
-> À compléter : agents, ordre d'appel, boucle relecteur, stockage de la mémoire et des itérations.
+Documentation technique complète : [docs/TECHNIQUE.md](docs/TECHNIQUE.md) (agents, prompts, schéma Supabase, boucle de relecture, coûts, risques, démo). Schéma de base : [supabase/schema.sql](supabase/schema.sql), données de démo : [supabase/seed.sql](supabase/seed.sql).
 
 ## Modèles, bibliothèques et polices (avec licences)
 
