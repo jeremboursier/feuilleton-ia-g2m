@@ -80,25 +80,66 @@ def write(ctx: CallCtx, c: dict, previous: Draft | None = None, review: Review |
 
 LOCAL_OUTPUT = """SORTIE
 Tu n'as pas d'outils : tout le canon utile est dans le message. Réponds UNIQUEMENT avec l'objet JSON du chapitre
-complet, au format imposé. Phrases très courtes. Les répliques "enfant" : quelques mots simples, jamais plus que la
-limite indiquée. Exactement 2 options et 2 scènes à illustrer."""
+complet, au format imposé. Phrases courtes. Les répliques "enfant" : quelques mots simples, jamais plus que la
+limite indiquée. Exactement 2 options et 2 scènes à illustrer.
+LONGUEUR OBLIGATOIRE : le chapitre fait environ {mots} mots au total, soit au moins {segs} segments. Les segments de
+narration font 3 à 5 phrases chacun. Un chapitre trop court est refusé.
+Un segment = une seule voix : la narration a "personnage" vide ; une réplique contient seulement les paroles, sans
+guillemets et sans narration autour. L'énigme pose une question SANS donner la réponse (réponse dans enigme_reponse)."""
 
 
 def _write_local(ctx: CallCtx, c: dict, system: str, previous: Draft | None, review: Review | None) -> Draft:
     """Modèle local (Ollama) : pas de boucle d'outils, une seule réponse JSON contrainte par le schéma Draft."""
-    system = system.split("OUTILS")[0].rstrip() + "\n\n" + LOCAL_OUTPUT
+    mots = int(c["profile"].get("longueur_mots") or 600)
+    system = system.split("OUTILS")[0].rstrip() + "\n\n" + LOCAL_OUTPUT.format(mots=mots, segs=max(14, mots // 30))
     prompt = _context_prompt(c)
     if previous is not None and review is not None:
         prompt += "\n\n" + _rewrite_prompt(previous, review)
-    return clean_local(ollama_json(ctx, "auteur", settings.local_author_model, Draft, system, prompt, temperature=0.8))
+    d = ollama_json(ctx, "auteur", settings.local_author_model, Draft, system, prompt, temperature=0.8)
+    return clean_local(d, [c["hero_name"]] + [ch["name"] for ch in c["characters"]])
 
 
-def clean_local(d: Draft) -> Draft:
-    """Défauts typiques des petits modèles : « narration » comme nom de personnage, guillemets en double."""
+def _strip_accents(t: str) -> str:
+    import unicodedata
+
+    return "".join(ch for ch in unicodedata.normalize("NFD", t) if unicodedata.category(ch) != "Mn")
+
+
+def clean_local(d: Draft, names: list[str] | None = None) -> Draft:
+    """Défauts typiques des petits modèles : « narration » comme nom de personnage, guillemets en double,
+    récit mêlé aux répliques, nom sans accent, énigme qui donne sa réponse."""
+    import re
+
+    from ..schemas import Segment
+
+    names = [n for n in (names or []) if n]
+    fix = {_strip_accents(n): n for n in names if _strip_accents(n) != n}
+
+    def accents(t: str) -> str:
+        for bad, good in fix.items():
+            t = re.sub(rf"\b{re.escape(bad)}\b", good, t)
+        return t
+
+    out: list[Segment] = []
     for seg in d.segments:
-        if seg.personnage.strip().lower() in ("narration", "narrateur", "narratrice", "récit"):
-            seg.personnage = ""
-        t = seg.texte.strip()
-        if seg.personnage and t.startswith("«") and t.endswith("»") and t.count("«") == 1:
-            seg.texte = t[1:-1].strip()
+        who = seg.personnage.strip()
+        if who.lower() in ("narration", "narrateur", "narratrice", "récit"):
+            who = ""
+        who = accents(who)
+        t = accents(seg.texte.strip())
+        if who and "«" in t:
+            # « paroles » récit « paroles » : on sépare les paroles (personnage) du récit (narration)
+            for part in re.split(r"(«[^»]*»)", t):
+                part = part.strip()
+                if not part:
+                    continue
+                if part.startswith("«"):
+                    out.append(Segment(voix=seg.voix, personnage=who, texte=part.strip("«» ").strip()))
+                else:
+                    out.append(Segment(voix="parent", personnage="", texte=part))
+            continue
+        out.append(Segment(voix=seg.voix, personnage=who, texte=t))
+    d.segments = out
+    if d.enigme:
+        d.enigme = re.split(r"\s*\(?\s*R[ée]ponse\s*:", d.enigme)[0].strip()
     return d

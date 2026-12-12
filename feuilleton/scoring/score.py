@@ -28,6 +28,15 @@ def combine(metrics: list[MetricResult], verdict: JudgeVerdict) -> Review:
     # Critère 4 du brief : si l'enfant ne peut pas lire une de ses répliques, le chapitre n'est pas prêt
     if any(m.nom == "mots_par_replique" and not m.ok for m in metrics):
         score = min(score, 0.70)
+    # Chapitre beaucoup trop court (< 60 % de la cible) : pas prêt, on réécrit
+    for m in metrics:
+        if m.nom == "longueur" and not m.ok:
+            try:
+                n, lo = int(m.valeur.split()[0]), int(m.cible.split("–")[0])
+            except (ValueError, IndexError):
+                continue
+            if n < (0.6 / 0.7) * lo:
+                score = min(score, 0.70)
 
     issues: list[Issue] = []
     ok_criteria: list[str] = []
