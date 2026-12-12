@@ -51,6 +51,16 @@ du héros : visage quasi identique, mais le fond blanc de la planche persiste et
 Les petits modèles locaux débordent plus souvent sur le niveau de lecture : les 9 mesures par code du relecteur
 les rattrapent et renvoient l'auteur réécrire.
 
+Si le modèle demandé n'est pas installé, le premier modèle d'Ollama est pris (testé avec `bonsai-2:27b`, famille
+Qwen 3.5, Q2 : bon français niveau CP, JSON respecté, environ 12 tokens/s ; juge et auteur sont alors de la même famille).
+
+Temps mesurés sur MacBook M5 24 Go (bonsai-2:27b + Flux Dev 768×576, 20 pas), chapitre 2 de Sacha, une itération :
+auteur 98 s, juge 36 s, 2 scènes 63 s + 60 s, contrôle d'image 24 s + 28 s, traductions 4 s chacune, archiviste 55 s,
+soit **environ 6 min 30 par chapitre** ; plus 3 planches la première fois (3 à 6 min, une fois par saison).
+Chaque itération de réécriture ajoute environ 2 min 15. La toute première image après un changement de modèle
+peut sortir floue et lente (mémoire saturée) : lancer une image d'essai avant la démo.
+Exemples : [docs/local-coherence-heros.png](docs/local-coherence-heros.png), [docs/local-chapitre-sacha.png](docs/local-chapitre-sacha.png).
+
 Autres commandes :
 
 ```bash

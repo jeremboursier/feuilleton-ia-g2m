@@ -216,11 +216,32 @@ def _http_json(url: str, payload: dict, timeout: float) -> dict:
         raise RuntimeError(f"{url} injoignable ({e.reason}). Le serveur local est-il lancé ?") from e
 
 
+_ollama_installed: list[str] | None = None
+
+
+def ollama_model(wanted: str) -> str:
+    """Modèle demandé s'il est installé, sinon le premier modèle installé (évite un échec en démo)."""
+    global _ollama_installed
+    if _ollama_installed is None:
+        import json
+        import urllib.request
+
+        try:
+            with urllib.request.urlopen(f"{settings.ollama_url}/api/tags", timeout=5) as r:
+                _ollama_installed = [m["name"] for m in json.loads(r.read()).get("models", [])]
+        except Exception:
+            _ollama_installed = []
+    if not _ollama_installed or wanted in _ollama_installed:
+        return wanted
+    return _ollama_installed[0]
+
+
 def ollama_chat(ctx: CallCtx, agent: str, model: str, system: str, prompt: str, schema: type[BaseModel] | None = None,
                 images: list[str] | None = None, temperature: float = 0.7, timeout: float = 600) -> str:
     """Appel /api/chat d'Ollama, journalisé (coût 0, durée et tokens réels). Renvoie le texte de la réponse."""
     from .schemas import strict_json_schema
 
+    model = ollama_model(model)
     user: dict[str, Any] = {"role": "user", "content": prompt}
     if images:
         user["images"] = [base64.standard_b64encode(Path(p).read_bytes()).decode() for p in images]
