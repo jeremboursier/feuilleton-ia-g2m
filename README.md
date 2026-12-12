@@ -19,6 +19,7 @@ cp .env.example .env          # puis renseigner ANTHROPIC_API_KEY et GEMINI_API_
 python -m feuilleton init     # crée la base et les histoires fictives du brief
 python -m feuilleton demo     # Léo ch. 4 : option 1 puis option 2, test de sabotage, export runs/*.json
 streamlit run backoffice/app.py   # backoffice du gestionnaire
+streamlit run parent/app.py --server.port 8502   # écran parent : lettre, coupon, lettres précédentes
 ```
 
 Sans clé, ou avec `MOCK=true`, tout tourne en **mode simulé** (texte gabarit, juge à règles, images « IMAGE SIMULÉE ») : utile pour vérifier la mécanique, pas la qualité.
